@@ -24,9 +24,13 @@ jobs:
       - uses: actions/checkout@v7
         with: { path: site }
       - name: Check out the version to test
+        # pickleq is private: PICKLEQ_TOKEN is a fine-grained token with read-only Contents access to pickleq only.
+        env:
+          PICKLEQ_TOKEN: ${{ secrets.PICKLEQ_TOKEN }}
         run: |
           ref=$(tr -d '[:space:]' < site/staging-ref)
-          git clone --quiet --filter=blob:none https://github.com/workwithvineeth/pickleq.git src
+          if [ -z "$PICKLEQ_TOKEN" ]; then echo "Add the PICKLEQ_TOKEN secret (read-only access to pickleq) in this repo's Settings > Secrets > Actions"; exit 1; fi
+          git clone --quiet --filter=blob:none "https://x-access-token:${PICKLEQ_TOKEN}@github.com/workwithvineeth/pickleq.git" src
           cd src && git checkout --quiet "$ref" && echo "Staging $(git rev-parse --short=7 HEAD)"
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
