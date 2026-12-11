@@ -50,6 +50,8 @@ jobs:
           VITE_POSTHOG_KEY: ''
         run: |
           npm run build:club
+          # Some static pages (event pages, receipts) have the live database written into them: point them at staging.
+          grep -rl bgaorexagktxxofdkbcm dist/club | xargs -r sed -i 's#bgaorexagktxxofdkbcm#xlviuobtfszwfmnwcjjr#g; s#sb_publishable_h3jau9ZFrZlu4YBHIiE_Fg_dJrz0hy3#sb_publishable_EN1mvqQfoSpMPkTd83-WRg_DAkY3GO7#g'
           grep -q xlviuobtfszwfmnwcjjr -r dist/club/assets || { echo "Not pointing at the staging database"; exit 1; }
           if grep -q bgaorexagktxxofdkbcm -r dist/club; then echo "Live database found in the staging build"; exit 1; fi
           sed -i 's#<head>#<head><meta name="robots" content="noindex,nofollow">#' dist/club/index.html
