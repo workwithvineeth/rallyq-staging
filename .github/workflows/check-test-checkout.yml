@@ -1,0 +1,39 @@
+name: Check the public staging payment URL
+on:
+  push:
+    branches: [check/razorpay-staging-url]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify the staging page and signed-out screen
+        shell: bash
+        run: |
+          set -eu
+          url='https://workwithvineeth.github.io/rallyq-staging/#/payments'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$url")" = 200
+          echo "Staging returned HTTP 200"
+          dom=$(mktemp)
+          trap 'rm -f "$dom"' EXIT
+          timeout 90 google-chrome --headless --disable-gpu --disable-dev-shm-usage --virtual-time-budget=15000 --dump-dom "$url" > "$dom" 2>/dev/null
+          grep -Fq '<h1>RallyQ payments</h1>' "$dom"
+          grep -Fq 'TEST MODE · No real charge' "$dom"
+          echo "Chrome rendered RallyQ payments with the test banner"
+      - name: Verify Edge Function routing and rejection of unsigned requests
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          endpoint='https://xlviuobtfszwfmnwcjjr.supabase.co/functions/v1/rallyq-payments'
+          test "$(curl -sS --max-time 25 -X OPTIONS -o /dev/null -w '%{http_code}' "$endpoint/catalog")" = 204
+          echo "Edge preflight returned HTTP 204"
+          for route in catalog webhook; do
+            status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 25 -H 'Content-Type: application/json' -d '{}' "$endpoint/$route")
+            echo "$route returned HTTP $status without credentials"
+            case "$status" in
+              401|503) ;;
+              *) exit 1 ;;
+            esac
+          done
