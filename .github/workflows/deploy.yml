@@ -4,9 +4,8 @@
 name: Build and publish RallyQ staging
 
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
+    branches: ['staging/court1-overlay-20261218']
 
 permissions:
   contents: read
@@ -15,11 +14,12 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v7
         with: { path: site }
@@ -38,7 +38,7 @@ jobs:
         working-directory: src
         run: |
           npm ci
-          npm test
+          npm test -- --reporter=dot
       - name: Build (staging database, test data only)
         working-directory: src
         env:
@@ -55,6 +55,21 @@ jobs:
           grep -q xlviuobtfszwfmnwcjjr -r dist/club/assets || { echo "Not pointing at the staging database"; exit 1; }
           if grep -q bgaorexagktxxofdkbcm -r dist/club; then echo "Live database found in the staging build"; exit 1; fi
           sed -i 's#<head>#<head><meta name="robots" content="noindex,nofollow">#' dist/club/index.html
+      - name: Exercise the existing overlay browser test and capture Court 1 at 720p
+        working-directory: src/e2e
+        run: |
+          npm ci
+          python3 -m http.server 4173 --bind 127.0.0.1 -d ../dist/club >/tmp/serve.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          cat > overlay.config.ts <<'EOF'
+          import {defineConfig} from '@playwright/test';
+          export default defineConfig({testDir:'./tests',workers:1,timeout:90000,expect:{timeout:15000},
+            use:{channel:'chrome',baseURL:'http://127.0.0.1:4173/',serviceWorkers:'block'}});
+          EOF
+          cp ../../site/capture-overlay.mjs ./capture-overlay.mjs
+          node capture-overlay.mjs
+          npx --no-install playwright test --config overlay.config.ts overlay.spec.ts
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with: { path: src/dist/club }
