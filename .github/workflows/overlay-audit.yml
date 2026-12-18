@@ -34,11 +34,18 @@ jobs:
           import {chromium} from 'playwright-core';
           const browser = await chromium.launch({channel:'chrome'});
           const page = await browser.newPage({viewport:{width:1280,height:720},serviceWorkers:'block'});
+          let finish=false;
+          await page.route('**/rpc/public_tournament_rev',r=>r.fulfill({json:finish?'after':'before'}));
           await page.route('**/rpc/public_tournament',async route=>{
             const res=await route.fetch();
             const data=await res.json();
             const match=data.matches.find(x=>x.court===1 && x.status==='live');
             match.games=[{...match.games[0],a:7,b:2,mode:'sideout',serve:'A',points:'AAABBAAAA',rallies:'AAAB'+'BB'+'A'+'AAAA'}];
+            if(finish) {
+              const g=match.games[0];
+              g.a=11; g.rallies+='AAAA'; g.points+='AAAA';
+              match.status='done'; match.winner=match.entry_a;
+            }
             await route.fulfill({response:res,json:data});
           });
           await page.goto('http://127.0.0.1:4173/#/overlay/stg-central-s8/1');
@@ -47,5 +54,19 @@ jobs:
           console.log('DNA',await page.locator('.mdna i').count(),await page.locator('.mdna i.so').count(),await page.locator('.mdna i.now').count());
           const png=(await page.screenshot({omitBackground:true})).toString('base64');
           for(let i=0;i<png.length;i+=3000)console.log('PREVIEW '+png.slice(i,i+3000));
+          finish=true;
+          await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+          const card=page.locator('.ov-recap');
+          await card.waitFor({timeout:12000});
+          const start=Date.now();
+          const facts=await card.locator('.ov-stats b').allTextContents();
+          console.log('FINAL',facts,await card.locator('.dna i').count());
+          if (facts.join()!=='15,8,2') throw Error('Incorrect game summary');
+          const end=(await page.screenshot({omitBackground:true})).toString('base64');
+          for(let i=0;i<end.length;i+=3000)console.log('RECAP '+end.slice(i,i+3000));
+          await card.waitFor({state:'detached',timeout:6300});
+          const duration=Date.now()-start;
+          console.log('SUMMARY DURATION MS',duration);
+          if(duration<4500 || duration>5700)throw Error('Summary timeout');
           await browser.close();
           NODE
