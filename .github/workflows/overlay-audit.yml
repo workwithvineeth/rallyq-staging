@@ -4,69 +4,57 @@ on:
     branches: ['staging/overlay-check-20261218']
     paths: ['.github/workflows/overlay-audit.yml']
 permissions:
-  checks: read
   contents: read
-  actions: read
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 4
     steps:
-      - name: Read the staging Pages job annotations
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify the public Pages build and capture Court 1 with live staging data
         run: |
-          gh api repos/workwithvineeth/rallyq-staging/check-runs/155146950020/annotations --jq '.[].message' || true
-      - name: Check public staging score history, read only
-        run: |
-          curl -sSf -H 'apikey: sb_publishable_EN1mvqQfoSpMPkTd83-WRg_DAkY3GO7' -H 'Content-Type: application/json' --data '{"slug":"stg-central-s8"}' https://xlviuobtfszwfmnwcjjr.supabase.co/rest/v1/rpc/public_tournament | jq '.matches[]|select(.court==1 and .status=="live")|.games'
-      - uses: actions/download-artifact@v5
-        with:
-          run-id: 50298218631
-          name: github-pages
-          github-token: ${{ github.token }}
-      - name: Capture a rally-scored example in the tested staging build
-        run: |
-          mkdir out && tar xf artifact.tar -C out
-          python3 -m http.server 4173 --bind 127.0.0.1 -d out >/tmp/serve.log 2>&1 &
           npm install --no-audit --no-fund --ignore-scripts playwright-core@1.63.0
           node --input-type=module <<'NODE'
-          import {chromium} from 'playwright-core';
+          import { chromium } from 'playwright-core';
+          
           const browser = await chromium.launch({channel:'chrome'});
-          const page = await browser.newPage({viewport:{width:1280,height:720},serviceWorkers:'block'});
-          let finish=false;
-          await page.route('**/rpc/public_tournament_rev',r=>r.fulfill({json:finish?'after':'before'}));
-          await page.route('**/rpc/public_tournament',async route=>{
-            const res=await route.fetch();
-            const data=await res.json();
-            const match=data.matches.find(x=>x.court===1 && x.status==='live');
-            match.games=[{...match.games[0],a:7,b:2,mode:'sideout',serve:'A',points:'AAABBAAAA',rallies:'AAAB'+'BB'+'A'+'AAAA'}];
-            if(finish) {
-              const g=match.games[0];
-              g.a=11; g.rallies+='AAAA'; g.points+='AAAA';
-              match.status='done'; match.winner=match.entry_a;
+          try {
+            const page = await browser.newPage({viewport:{width:1280,height:720},serviceWorkers:'block'});
+            const base = 'https://workwithvineeth.github.io/rallyq-staging/';
+            for (let i=0; i<5; i++) {
+              const response = await page.goto(base+'#/overlay/stg-central-s8/1',{waitUntil:'domcontentloaded'});
+              const bundle = await page.locator('script[src*="assets/index-"]').first().getAttribute('src',{timeout:10000});
+              console.log('PAGES',page.url(),response.status(),bundle);
+              if(response.ok() && bundle.endsWith('/index-CS1zZfFb.js'))break;
+              if(i==4) throw Error('Staging build not yet served');
+              await page.waitForTimeout(6000);
             }
-            await route.fulfill({response:res,json:data});
-          });
-          await page.goto('http://127.0.0.1:4173/#/overlay/stg-central-s8/1');
-          await page.locator('.ov-leader').waitFor({timeout:15000});
-          await page.evaluate(()=>document.fonts.ready);
-          console.log('DNA',await page.locator('.mdna i').count(),await page.locator('.mdna i.so').count(),await page.locator('.mdna i.now').count());
-          const png=(await page.screenshot({omitBackground:true})).toString('base64');
-          for(let i=0;i<png.length;i+=3000)console.log('PREVIEW '+png.slice(i,i+3000));
-          finish=true;
-          await page.evaluate(()=>window.dispatchEvent(new Event('online')));
-          const card=page.locator('.ov-recap');
-          await card.waitFor({timeout:12000});
-          const start=Date.now();
-          const facts=await card.locator('.ov-stats b').allTextContents();
-          console.log('FINAL',facts,await card.locator('.dna i').count());
-          if (facts.join()!=='15,8,2') throw Error('Incorrect game summary');
-          const end=(await page.screenshot({omitBackground:true})).toString('base64');
-          for(let i=0;i<end.length;i+=3000)console.log('RECAP '+end.slice(i,i+3000));
-          await card.waitFor({state:'detached',timeout:6300});
-          const duration=Date.now()-start;
-          console.log('SUMMARY DURATION MS',duration);
-          if(duration<4500 || duration>5700)throw Error('Summary timeout');
-          await browser.close();
+            await page.locator('.overlay-heading').waitFor({timeout:25000});
+            await page.locator('.ov-analysis').waitFor({timeout:15000});
+            await page.getByText('WIN PREDICTOR',{exact:true}).waitFor({timeout:10000});
+            await page.evaluate(()=>document.fonts.ready);
+            await page.waitForTimeout(1500);
+            const info = await page.evaluate(()=>{
+              const rect = s => document.querySelector(s)?.getBoundingClientRect().toJSON();
+              return { label:document.querySelector('.overlay-event')?.textContent, live:!!document.querySelector('.overlay-live'),
+                canvas:['html','body','#root'].map(x=>getComputedStyle(document.querySelector(x)).backgroundColor),
+                predicted:document.querySelector('.ov-leader')?.textContent,
+                marks:document.querySelectorAll('.mdna .dna i').length, ring:document.querySelectorAll('.mdna .dna i.now').length,
+                bar:rect('.overlay-bar-position'),panel:rect('.ov-analysis'),promo:rect('.overlay-promo'),
+                clipped:[...document.querySelectorAll('.overlay-panels *')].filter(el=>{
+                  const x=el.getBoundingClientRect();return x.left<-.5||x.right>1280.5||x.top<-.5||x.bottom>720.5;
+                }).map(el=>el.className) };
+            });
+            console.log('COURT1',JSON.stringify(info));
+            const png = await page.screenshot({omitBackground:true, path:'court1-live-720.png'});
+            const bytes=png.toString('base64');
+            for(let i=0;i<bytes.length;i+=3000)console.log('PNG720 '+bytes.slice(i,i+3000));
+            if(info.canvas.some(c=>c!=='rgba(0, 0, 0, 0)') || !info.bar || Math.abs(info.bar.bottom-708)>1 ||
+               Math.abs(info.bar.left+info.bar.width/2-640)>1 || info.clipped.length ||
+               info.bar.right>info.promo.left || (info.marks>0 && info.ring!==1)) throw Error('Overlay geometry check failed');
+          } finally {await browser.close()}
           NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-staging-court1
+          path: court1-live-720.png
+          retention-days: 7
