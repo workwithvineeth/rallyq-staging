@@ -1,0 +1,51 @@
+name: Check staging overlay delivery
+on:
+  push:
+    branches: ['staging/overlay-check-20261218']
+    paths: ['.github/workflows/overlay-audit.yml']
+permissions:
+  checks: read
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read the staging Pages job annotations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/workwithvineeth/rallyq-staging/check-runs/155146950020/annotations --jq '.[].message' || true
+      - name: Check public staging score history, read only
+        run: |
+          curl -sSf -H 'apikey: sb_publishable_EN1mvqQfoSpMPkTd83-WRg_DAkY3GO7' -H 'Content-Type: application/json' --data '{"slug":"stg-central-s8"}' https://xlviuobtfszwfmnwcjjr.supabase.co/rest/v1/rpc/public_tournament | jq '.matches[]|select(.court==1 and .status=="live")|.games'
+      - uses: actions/download-artifact@v5
+        with:
+          run-id: 50298218631
+          name: github-pages
+          github-token: ${{ github.token }}
+      - name: Capture a rally-scored example in the tested staging build
+        run: |
+          mkdir out && tar xf artifact.tar -C out
+          python3 -m http.server 4173 --bind 127.0.0.1 -d out >/tmp/serve.log 2>&1 &
+          npm install --no-audit --no-fund --ignore-scripts playwright-core@1.63.0
+          node --input-type=module <<'NODE'
+          import {chromium} from 'playwright-core';
+          const browser = await chromium.launch({channel:'chrome'});
+          const page = await browser.newPage({viewport:{width:1280,height:720},serviceWorkers:'block'});
+          await page.route('**/rpc/public_tournament',async route=>{
+            const res=await route.fetch();
+            const data=await res.json();
+            const match=data.matches.find(x=>x.court===1 && x.status==='live');
+            match.games=[{...match.games[0],a:7,b:2,mode:'sideout',serve:'A',points:'AAABBAAAA',rallies:'AAAB'+'BB'+'A'+'AAAA'}];
+            await route.fulfill({response:res,json:data});
+          });
+          await page.goto('http://127.0.0.1:4173/#/overlay/stg-central-s8/1');
+          await page.locator('.ov-leader').waitFor({timeout:15000});
+          await page.evaluate(()=>document.fonts.ready);
+          console.log('DNA',await page.locator('.mdna i').count(),await page.locator('.mdna i.so').count(),await page.locator('.mdna i.now').count());
+          const png=(await page.screenshot({omitBackground:true})).toString('base64');
+          for(let i=0;i<png.length;i+=3000)console.log('PREVIEW '+png.slice(i,i+3000));
+          await browser.close();
+          NODE
