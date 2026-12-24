@@ -44,6 +44,8 @@ jobs:
         env:
           VITE_BASE: ./
           VITE_STAGING: 'on'
+          # The new public site (Living Arena). Remove this line to show today's site again.
+          VITE_NEW_SITE: 'on'
           VITE_SUPABASE_URL: https://xlviuobtfszwfmnwcjjr.supabase.co
           VITE_SUPABASE_KEY: sb_publishable_EN1mvqQfoSpMPkTd83-WRg_DAkY3GO7
           VITE_SENTRY_DSN: ''
